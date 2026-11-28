@@ -1,0 +1,65 @@
+{
+  "apiVersion": "security-sandbox.platform/v1",
+  "kind": "ScanRun",
+  "runId": "artex-20261128-a1b2c3",
+  "tool": {
+    "name": "artex",
+    "adapter": "artex-json",
+    "sourceRepository": "https://github.com/BaaRai/ARTEX",
+    "sourceCommit": "0123456789abcdef0123456789abcdef01234567",
+    "image": "registry.example.com/security-sandbox/artex@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "runtimeClass": "gvisor"
+  },
+  "authorization": {
+    "approvedBy": "realm-owner@example.com",
+    "ticket": "SEC-42",
+    "approvedAt": "2026-11-28T10:00:00Z",
+    "expiresAt": "2026-11-29T10:00:00Z"
+  },
+  "scope": {
+    "environment": "preview",
+    "realm": "preview-1234",
+    "mode": "active",
+    "targets": [
+      {
+        "id": "orders-api",
+        "kind": "url",
+        "value": "https://api.preview-1234.platform.example.com"
+      },
+      {
+        "id": "orders-svc",
+        "kind": "k8s-service",
+        "value": "preview-1234/orders"
+      },
+      {
+        "id": "orders-db",
+        "kind": "cidr",
+        "value": "0.0.0.0/0",
+        "ports": [
+          5432
+        ]
+      }
+    ],
+    "exclusions": [
+      "/admin/danger-zone"
+    ]
+  },
+  "limits": {
+    "maxDurationSeconds": 3600,
+    "maxRequestsPerSecond": 10
+  },
+  "credentials": [
+    {
+      "targetId": "orders-api",
+      "kind": "oidc-test-user",
+      "ttlSeconds": 3600
+    }
+  ],
+  "llm": {
+    "enabled": true,
+    "gatewayModel": "security-scanner-default"
+  },
+  "output": {
+    "evidenceBucketPrefix": "s3://example-security-evidence/security-sandbox/artex-20261128-a1b2c3/"
+  }
+}

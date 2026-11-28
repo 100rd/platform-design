@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platform.example.com/schemas/security-sandbox/scan-run/v1",
+  "title": "ScanRun v1",
+  "description": "Admission manifest for one sandboxed security scanner run. The runner derives the Job, the per-run egress policy, and credential issuance from this document only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "kind", "runId", "tool", "authorization", "scope", "limits", "llm", "output"],
+  "properties": {
+    "apiVersion": { "const": "security-sandbox.platform/v1" },
+    "kind": { "const": "ScanRun" },
+    "runId": { "$ref": "#/$defs/id" },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "adapter", "sourceRepository", "sourceCommit", "image"],
+      "properties": {
+        "name": { "$ref": "#/$defs/slug" },
+        "adapter": { "$ref": "#/$defs/slug", "description": "Adapter that converts native output into SecurityFinding documents." },
+        "sourceRepository": { "type": "string", "pattern": "^https://[^\\s]+$" },
+        "sourceCommit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "image": {
+          "type": "string",
+          "description": "Platform registry image pinned by digest. Tags are not accepted.",
+          "pattern": "^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$"
+        },
+        "runtimeClass": { "enum": ["gvisor", "runc"], "default": "gvisor" },
+        "runcJustification": { "type": "string", "minLength": 20 }
+      },
+      "if": { "properties": { "runtimeClass": { "const": "runc" } }, "required": ["runtimeClass"] },
+      "then": { "required": ["runcJustification"] }
+    },
+    "authorization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["approvedBy", "ticket", "approvedAt", "expiresAt"],
+      "properties": {
+        "approvedBy": { "type": "string", "minLength": 3, "description": "Human owner of the target realm. Agents cannot approve." },
+        "ticket": { "type": "string", "pattern": "^[A-Z][A-Z0-9]+-[0-9]+$" },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time", "description": "Validator enforces expiresAt - approvedAt <= 72h." }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["environment", "realm", "mode", "targets"],
+      "properties": {
+        "environment": { "enum": ["preview", "dev", "staging"], "description": "Production is not representable." },
+        "realm": { "$ref": "#/$defs/slug" },
+        "mode": {
+          "enum": ["passive", "active"],
+          "description": "passive: configuration/code analysis and non-mutating requests. active: requests that may change target state; staging/preview only."
+        },
+        "targets": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": { "$ref": "#/$defs/target" }
+        },
+        "exclusions": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Paths or hosts inside a target that must not be touched. Advisory to the tool; network policy is the hard boundary."
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxDurationSeconds", "maxRequestsPerSecond"],
+      "properties": {
+        "maxDurationSeconds": { "type": "integer", "minimum": 60, "maximum": 14400 },
+        "maxRequestsPerSecond": { "type": "integer", "minimum": 1, "maximum": 50 },
+        "cpu": { "type": "string", "pattern": "^[0-9]+m?$", "default": "2" },
+        "memory": { "type": "string", "pattern": "^[0-9]+(Mi|Gi)$", "default": "4Gi" }
+      }
+    },
+    "credentials": {
+      "type": "array",
+      "maxItems": 5,
+      "description": "Short-lived test credentials minted per run, scoped to the target realm.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["targetId", "kind", "ttlSeconds"],
+        "properties": {
+          "targetId": { "$ref": "#/$defs/slug" },
+          "kind": { "enum": ["oidc-test-user", "api-token", "basic"] },
+          "ttlSeconds": { "type": "integer", "minimum": 300, "maximum": 14400 }
+        }
+      }
+    },
+    "llm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "gatewayModel": { "type": "string", "minLength": 1, "description": "Model alias on the platform LLM gateway. Direct provider egress is denied." }
+      },
+      "if": { "properties": { "enabled": { "const": true } } },
+      "then": { "required": ["gatewayModel"] }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["evidenceBucketPrefix"],
+      "properties": {
+        "evidenceBucketPrefix": { "type": "string", "pattern": "^s3://[a-z0-9.-]+/security-sandbox/[a-z0-9-]+/$" }
+      }
+    }
+  },
+  "$defs": {
+    "slug": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" },
+    "id": { "type": "string", "pattern": "^[a-z0-9]{3,12}-[0-9]{8}-[a-z0-9]{6}$" },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "value"],
+      "properties": {
+        "id": { "$ref": "#/$defs/slug" },
+        "kind": { "enum": ["url", "fqdn", "cidr", "k8s-service", "git-repository"] },
+        "value": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "ports": {
+          "type": "array",
+          "maxItems": 10,
+          "items": { "type": "integer", "minimum": 1, "maximum": 65535 }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "cidr" } } },
+          "then": {
+            "properties": {
+              "value": {
+                "description": "RFC1918 only, prefix /24 or narrower.",
+                "pattern": "^(10\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}|172\\.(1[6-9]|2[0-9]|3[01])\\.[0-9]{1,3}\\.[0-9]{1,3}|192\\.168\\.[0-9]{1,3}\\.[0-9]{1,3})/(2[4-9]|3[0-2])$"
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "url" } } },
+          "then": { "properties": { "value": { "pattern": "^https?://[a-z0-9.-]+(:[0-9]+)?(/[^\\s]*)?$" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "fqdn" } } },
+          "then": { "properties": { "value": { "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "k8s-service" } } },
+          "then": { "properties": { "value": { "pattern": "^[a-z0-9-]+/[a-z0-9-]+$", "description": "namespace/service" } } }
+        }
+      ]
+    }
+  }
+}

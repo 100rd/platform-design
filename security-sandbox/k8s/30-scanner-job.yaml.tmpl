@@ -1,0 +1,100 @@
+# ---------------------------------------------------------------------------------------------------------------------
+# security-sandbox — scanner Job TEMPLATE (ADR-0060)
+# ---------------------------------------------------------------------------------------------------------------------
+# Rendered by the runner from a validated ScanRun. Two stages:
+#   scanner  (initContainer) — the third-party tool, untrusted, writes native output to /out
+#   adapter  (container)     — platform-owned, starts only after the scanner exits; converts /out
+#                              into SecurityFinding JSON, validates it, uploads evidence
+# The adapter never trusts the scanner's exit code alone: missing or invalid output = run failed.
+# Both run as non-root with a read-only root filesystem and no capabilities.
+# ---------------------------------------------------------------------------------------------------------------------
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: scan-{{RUN_ID}}
+  namespace: security-sandbox
+  labels:
+    app.kubernetes.io/part-of: security-sandbox
+    security-sandbox.platform/run-id: "{{RUN_ID}}"
+    security-sandbox.platform/tool: "{{TOOL_NAME}}"
+  annotations:
+    security-sandbox.platform/ticket: "{{TICKET}}"
+    security-sandbox.platform/approved-by: "{{APPROVED_BY}}"
+    security-sandbox.platform/tool-commit: "{{TOOL_COMMIT}}"
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: {{MAX_DURATION_SECONDS}}
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: security-sandbox
+        security-sandbox.platform/run-id: "{{RUN_ID}}"
+    spec:
+      serviceAccountName: scanner
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      hostNetwork: false
+      hostPID: false
+      hostIPC: false
+      restartPolicy: Never
+      runtimeClassName: gvisor
+      nodeSelector:
+        platform.io/pool: security-sandbox
+      tolerations:
+        - key: platform.io/security-sandbox
+          operator: Exists
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: scanner
+          image: "{{TOOL_IMAGE_DIGEST_REF}}"
+          args: ["--config", "/config/run.json", "--output", "/out"]
+          env:
+            - name: LLM_BASE_URL
+              value: "http://llm-gateway.{{LLM_GATEWAY_NAMESPACE}}.svc:4000"
+            - name: LLM_MODEL
+              value: "{{GATEWAY_MODEL}}"
+            - name: MAX_RPS
+              value: "{{MAX_RPS}}"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 500m, memory: 1Gi }
+            limits: { cpu: "{{CPU}}", memory: "{{MEMORY}}" }
+          volumeMounts:
+            - { name: config, mountPath: /config, readOnly: true }
+            - { name: out, mountPath: /out }
+            - { name: tmp, mountPath: /tmp }
+      containers:
+        - name: adapter
+          image: "{{ADAPTER_IMAGE_DIGEST_REF}}"
+          args: ["--run", "/config/run.json", "--input", "/out", "--emit", "s3"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          volumeMounts:
+            - { name: config, mountPath: /config, readOnly: true }
+            - { name: out, mountPath: /out, readOnly: true }
+      volumes:
+        - name: config
+          configMap:
+            name: scan-{{RUN_ID}}-config
+        - name: out
+          emptyDir: { sizeLimit: 5Gi }
+        - name: tmp
+          emptyDir: { sizeLimit: 1Gi, medium: Memory }

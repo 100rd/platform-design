@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platform.example.com/schemas/security-sandbox/finding/v1",
+  "title": "SecurityFinding v1",
+  "description": "Tool-independent security finding produced by a sandbox adapter. Consumers (CI gate, Barbarossa, ticketing) read only this format.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "apiVersion", "kind", "fingerprint", "runId", "source", "title", "category",
+    "severity", "confidence", "asset", "status", "firstSeen", "lastSeen"
+  ],
+  "properties": {
+    "apiVersion": { "const": "security-sandbox.platform/v1" },
+    "kind": { "const": "SecurityFinding" },
+    "fingerprint": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "sha256(category NUL asset.ref NUL location.normalized NUL source.ruleId). Stable across runs and tools so duplicates merge and status survives re-scans."
+    },
+    "runId": { "type": "string", "pattern": "^[a-z0-9]{3,12}-[0-9]{8}-[a-z0-9]{6}$" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "toolCommit", "adapter", "ruleId"],
+      "properties": {
+        "tool": { "$ref": "#/$defs/slug" },
+        "toolCommit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "adapter": { "$ref": "#/$defs/slug" },
+        "adapterVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "ruleId": { "type": "string", "minLength": 1, "maxLength": 200 }
+      }
+    },
+    "title": { "type": "string", "minLength": 5, "maxLength": 200 },
+    "description": { "type": "string", "maxLength": 4000 },
+    "category": {
+      "enum": [
+        "injection", "broken-authentication", "broken-authorization", "ssrf",
+        "secret-exposure", "sensitive-data-exposure", "misconfiguration",
+        "vulnerable-dependency", "supply-chain", "cryptography", "network-exposure",
+        "excessive-privilege", "logging-monitoring", "other"
+      ]
+    },
+    "cwe": {
+      "type": "array",
+      "maxItems": 5,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^CWE-[0-9]{1,5}$" }
+    },
+    "severity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level"],
+      "properties": {
+        "level": { "enum": ["critical", "high", "medium", "low", "info"] },
+        "cvssVector": { "type": "string", "pattern": "^CVSS:(3\\.1|4\\.0)/[A-Za-z0-9:/]+$" },
+        "cvssScore": { "type": "number", "minimum": 0, "maximum": 10 },
+        "rationale": { "type": "string", "maxLength": 1000 }
+      }
+    },
+    "confidence": {
+      "enum": ["confirmed", "likely", "unverified"],
+      "description": "confirmed: reproduced with evidence. likely: strong signal, not reproduced. unverified: heuristic or LLM-only claim."
+    },
+    "asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "ref", "realm", "environment"],
+      "properties": {
+        "kind": { "enum": ["http-endpoint", "k8s-workload", "k8s-rbac", "cloud-resource", "container-image", "repository", "network"] },
+        "ref": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "realm": { "$ref": "#/$defs/slug" },
+        "environment": { "enum": ["preview", "dev", "staging"] },
+        "owner": { "type": "string", "maxLength": 200 }
+      }
+    },
+    "location": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "normalized": { "type": "string", "maxLength": 512, "description": "Input to the fingerprint: method+path template, file:line, resource path." },
+        "file": { "type": "string", "maxLength": 512 },
+        "line": { "type": "integer", "minimum": 1 },
+        "httpMethod": { "enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] },
+        "path": { "type": "string", "maxLength": 512 },
+        "parameter": { "type": "string", "maxLength": 200 }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "References only. Raw requests/responses live in the Object-Locked evidence bucket.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["summary", "uri", "sha256"],
+        "properties": {
+          "summary": { "type": "string", "maxLength": 500 },
+          "uri": { "type": "string", "pattern": "^s3://[a-z0-9.-]+/security-sandbox/[^\\s]+$" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    },
+    "remediation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "summary": { "type": "string", "maxLength": 2000 },
+        "references": {
+          "type": "array",
+          "maxItems": 10,
+          "items": { "type": "string", "pattern": "^https://[^\\s]+$" }
+        }
+      }
+    },
+    "status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state"],
+      "properties": {
+        "state": { "enum": ["new", "triaged", "in-progress", "accepted-risk", "false-positive", "fixed", "verified"] },
+        "owner": { "type": "string", "maxLength": 200 },
+        "ticket": { "type": "string", "pattern": "^[A-Z][A-Z0-9]+-[0-9]+$" },
+        "reason": { "type": "string", "maxLength": 1000 },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "state": { "const": "accepted-risk" } } },
+          "then": { "required": ["owner", "reason", "expiresAt"] }
+        },
+        {
+          "if": { "properties": { "state": { "const": "false-positive" } } },
+          "then": { "required": ["owner", "reason"] }
+        },
+        {
+          "if": { "properties": { "state": { "enum": ["triaged", "in-progress"] } } },
+          "then": { "required": ["owner"] }
+        }
+      ]
+    },
+    "firstSeen": { "type": "string", "format": "date-time" },
+    "lastSeen": { "type": "string", "format": "date-time" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "confidence": { "const": "confirmed" } } },
+      "then": { "required": ["evidence"], "properties": { "evidence": { "minItems": 1 } } }
+    }
+  ],
+  "$defs": {
+    "slug": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" }
+  }
+}

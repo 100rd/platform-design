@@ -1,0 +1,70 @@
+# ---------------------------------------------------------------------------------------------------------------------
+# security-sandbox — admission guardrails (ADR-0060)
+# ---------------------------------------------------------------------------------------------------------------------
+# Independent of the runner: even a hand-made Pod in this namespace must meet these rules.
+# ---------------------------------------------------------------------------------------------------------------------
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: security-sandbox-guardrails
+  labels:
+    app.kubernetes.io/part-of: security-sandbox
+  annotations:
+    policies.kyverno.io/title: Security sandbox guardrails
+    policies.kyverno.io/severity: high
+spec:
+  validationFailureAction: Enforce
+  background: false
+  rules:
+    - name: images-from-platform-registry-by-digest
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: [security-sandbox]
+      validate:
+        message: "security-sandbox images must come from the platform registry and be pinned by digest."
+        foreach:
+          - list: "request.object.spec.[containers, initContainers, ephemeralContainers][]"
+            deny:
+              conditions:
+                any:
+                  - key: "{{ element.image }}"
+                    operator: NotEquals
+                    value: "registry.example.com/security-sandbox/*@sha256:*"   # replace with {{PLATFORM_REGISTRY}} value; Kyverno treats {{ }} as variables
+    - name: no-api-token-and-fixed-serviceaccount
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: [security-sandbox]
+      validate:
+        message: "Scanner pods must use the 'scanner' ServiceAccount with token automount disabled."
+        pattern:
+          spec:
+            serviceAccountName: scanner
+            automountServiceAccountToken: false
+    - name: must-carry-run-id-and-sandbox-pool
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: [security-sandbox]
+      validate:
+        message: "Scanner pods must carry a run-id label (selects the per-run egress policy) and run on the sandbox pool."
+        pattern:
+          metadata:
+            labels:
+              security-sandbox.platform/run-id: "?*"
+          spec:
+            nodeSelector:
+              platform.io/pool: security-sandbox
+    - name: no-rbac-bindings-in-sandbox
+      match:
+        any:
+          - resources:
+              kinds: [RoleBinding]
+              namespaces: [security-sandbox]
+      validate:
+        message: "No RBAC bindings are allowed in security-sandbox."
+        deny: {}

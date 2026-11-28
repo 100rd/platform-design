@@ -1,0 +1,73 @@
+# ---------------------------------------------------------------------------------------------------------------------
+# security-sandbox — network baseline (ADR-0060)
+# ---------------------------------------------------------------------------------------------------------------------
+# 1. Namespace default-deny (ingress + egress).
+# 2. Explicit egressDeny for IMDS, link-local and the kube-apiserver. Cilium evaluates deny
+#    rules before allow rules, so no per-run policy can re-open these.
+# 3. Baseline allows: DNS via CoreDNS (with L7 DNS visibility so toFQDNs works) and the
+#    platform LLM gateway. Targets are opened only by the per-run policy (20-run-egress.tmpl.yaml).
+# ---------------------------------------------------------------------------------------------------------------------
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: sandbox-baseline
+  namespace: security-sandbox
+  labels:
+    app.kubernetes.io/part-of: security-sandbox
+spec:
+  description: "security-sandbox: default deny, DNS and LLM gateway only"
+  endpointSelector: {}
+  ingress: []
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchPattern: "*"
+    # Platform LLM gateway (LiteLLM). Replace namespace/labels with the gateway's real ones.
+    - toEndpoints:
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": "{{LLM_GATEWAY_NAMESPACE}}"
+            app.kubernetes.io/name: llm-gateway
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: sandbox-hard-deny
+  namespace: security-sandbox
+  labels:
+    app.kubernetes.io/part-of: security-sandbox
+spec:
+  description: "security-sandbox: never reachable — metadata, link-local, cluster API, host, other nodes"
+  endpointSelector: {}
+  egressDeny:
+    - toCIDR:
+        - 169.254.0.0/16       # IMDS, ECS/EKS metadata, link-local
+        - fd00:ec2::/32        # IMDS IPv6
+    - toEntities:
+        - kube-apiserver
+        - host
+        - remote-node
+---
+# The namespace is not reachable from anywhere (no Services are allowed by quota either).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-all-ingress
+  namespace: security-sandbox
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress

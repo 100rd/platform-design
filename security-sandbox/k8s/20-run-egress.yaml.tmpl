@@ -1,0 +1,43 @@
+# ---------------------------------------------------------------------------------------------------------------------
+# security-sandbox — per-run egress allowlist TEMPLATE (ADR-0060)
+# ---------------------------------------------------------------------------------------------------------------------
+# Rendered by the runner from ScanRun.scope.targets, one policy per run, selected by the
+# run's pod label. Never hand-edited; deleted together with the Job.
+#   url / fqdn     -> toFQDNs.matchName (exact host, no wildcards) + declared ports (default 443)
+#   cidr           -> toCIDR (RFC1918, /24 or narrower — enforced by the schema)
+#   k8s-service    -> toServices (namespace/name)
+#   git-repository -> toFQDNs of the VCS host, port 443
+# ---------------------------------------------------------------------------------------------------------------------
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: run-{{RUN_ID}}
+  namespace: security-sandbox
+  labels:
+    app.kubernetes.io/part-of: security-sandbox
+    security-sandbox.platform/run-id: "{{RUN_ID}}"
+spec:
+  description: "Egress allowlist for scan run {{RUN_ID}} (ticket {{TICKET}})"
+  endpointSelector:
+    matchLabels:
+      security-sandbox.platform/run-id: "{{RUN_ID}}"
+  egress:
+    # --- example rendering for: { kind: url, value: https://api.preview-1234.{{DOMAIN}} } ---
+    - toFQDNs:
+        - matchName: "api.preview-1234.{{DOMAIN}}"
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    # --- example rendering for: { kind: k8s-service, value: preview-1234/orders } ---
+    - toServices:
+        - k8sService:
+            namespace: preview-1234
+            serviceName: orders
+    # --- example rendering for: { kind: cidr, value: 10.40.12.0/24, ports: [5432] } ---
+    - toCIDR:
+        - 10.40.12.0/24
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP

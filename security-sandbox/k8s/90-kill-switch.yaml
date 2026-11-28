@@ -1,0 +1,25 @@
+# ---------------------------------------------------------------------------------------------------------------------
+# security-sandbox — KILL SWITCH (ADR-0060). NOT applied by default.
+# ---------------------------------------------------------------------------------------------------------------------
+# Applying this policy cuts all egress from every scanner pod at once (deny wins over any
+# allow, including per-run policies). Then delete the Jobs:
+#
+#   kubectl apply -f security-sandbox/k8s/90-kill-switch.yaml
+#   kubectl -n security-sandbox delete jobs -l app.kubernetes.io/part-of=security-sandbox
+#
+# Remove the policy only after the cause is understood.
+# ---------------------------------------------------------------------------------------------------------------------
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: security-sandbox-kill-switch
+  labels:
+    app.kubernetes.io/part-of: security-sandbox
+spec:
+  description: "EMERGENCY: deny all egress from security-sandbox"
+  endpointSelector:
+    matchLabels:
+      "k8s:io.kubernetes.pod.namespace": security-sandbox
+  egressDeny:
+    - toEntities:
+        - all

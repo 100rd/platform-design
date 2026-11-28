@@ -1,0 +1,60 @@
+{
+  "apiVersion": "security-sandbox.platform/v1",
+  "kind": "SecurityFinding",
+  "fingerprint": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "runId": "artex-20261128-a1b2c3",
+  "source": {
+    "tool": "artex",
+    "toolCommit": "0123456789abcdef0123456789abcdef01234567",
+    "adapter": "artex-json",
+    "adapterVersion": "0.1.0",
+    "ruleId": "authz.idor.object-id"
+  },
+  "title": "Order lookup returns other tenants' orders",
+  "description": "GET /v1/orders/{id} does not check that the order belongs to the caller's tenant.",
+  "category": "broken-authorization",
+  "cwe": [
+    "CWE-639"
+  ],
+  "severity": {
+    "level": "high",
+    "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
+    "cvssScore": 6.5
+  },
+  "confidence": "confirmed",
+  "asset": {
+    "kind": "http-endpoint",
+    "ref": "https://api.preview-1234.platform.example.com",
+    "realm": "preview-1234",
+    "environment": "preview",
+    "owner": "team-orders"
+  },
+  "location": {
+    "normalized": "GET /v1/orders/{id}",
+    "httpMethod": "GET",
+    "path": "/v1/orders/{id}",
+    "parameter": "id"
+  },
+  "evidence": [
+    {
+      "summary": "Test user A read an order created by test user B",
+      "uri": "s3://example-security-evidence/security-sandbox/artex-20261128-a1b2c3/ev-001.json",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  ],
+  "remediation": {
+    "summary": "Scope the order query by the tenant from the verified token.",
+    "references": [
+      "https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/"
+    ]
+  },
+  "status": {
+    "state": "accepted-risk",
+    "owner": "team-orders",
+    "reason": "Preview-only fixture endpoint, removed in SP-200.",
+    "expiresAt": "2026-12-31T00:00:00Z",
+    "ticket": "SEC-43"
+  },
+  "firstSeen": "2026-11-28T10:20:00Z",
+  "lastSeen": "2026-11-28T10:20:00Z"
+}
