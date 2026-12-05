@@ -2,8 +2,21 @@
 
 Transaction analytics platform with ML-based scoring and algorithmic template mining across four transaction-heavy domains, deployed as a three-tier system: edge agents at client venues, UK bare-metal data centres for post-analysis and training, AWS for control plane and GitOps.
 
-> **Roadmap**: [PLAN.md](PLAN.md) — phased build plan.
-> **Deep dives**: [docs/transaction-analytics/](docs/transaction-analytics/) — architecture, data plane, ML inference, training, edge deployment, compliance.
+> **Roadmap**: [PLAN.md](PLAN.md) · [ROADMAP.md](ROADMAP.md)
+> **Deep dives**: [docs/transaction-analytics/](docs/transaction-analytics/) · [57 ADRs](docs/adrs/README.md) · [Diagrams](docs/diagrams/overall.md)
+
+### Reviewer Quick Tour
+
+If you are reviewing this repository for platform architecture, IaC, or engineering depth, start here:
+
+| Area | Entry Point | Scope in Repo |
+|------|-------------|---------------|
+| **Architecture Decisions** | [docs/adrs/README.md](docs/adrs/README.md) | 57 ADRs covering multi-account AWS, Cilium, Pod Identity, Kyverno/Cosign, OTel SLO-gating, supply-chain security |
+| **Multi-Account / Multi-Region IaC** | [terraform/modules/](terraform/modules/) · [catalog/units/](catalog/units/) | 143 Terraform modules, 158 Terragrunt catalog units across 6 AWS accounts & 4 EU regions + UK bare-metal |
+| **Platform Contracts (Human + Agent)** | [platform-contracts/README.md](platform-contracts/README.md) | Closed JSON Schema (Draft 2020-12) product & delivery contracts pinned by Git commit + SHA-256 index |
+| **Agentic SRE / AI Operations** | [ai-sre/](ai-sre/) · [AI-SRE Diagram](docs/diagrams/ai-sre-architecture-diagram.png) | Python agentic SRE stack (agents, guardrails, MCP servers, memory, runbooks, Slack, pytest suite) |
+| **Custom Go Controllers** | [dns-monitor/](dns-monitor/) · [failover-controller/](failover-controller/) | Go daemons for DNS health monitoring and state-machine automated failover |
+| **CI/CD & Policy Gates** | [docs/ci-cd/README.md](docs/ci-cd/README.md) · [.github/workflows/](.github/workflows/) | 35 workflows: Terratest, Conftest/OPA, Checkov, tfsec, Infracost, Drift Detection, Zizmor, Gitleaks, Cosign |
 
 ---
 
@@ -134,7 +147,7 @@ Workload accounts attach to the Transit Gateway via `tgw-attachment` in their pl
 
 ```
 platform-design/
-├── terraform/modules/              # Terraform modules (22 modules)
+├── terraform/modules/              # Terraform modules (143 modules)
 │   ├── vpc/                        # VPC with deterministic CIDR allocation
 │   ├── eks/                        # EKS cluster (terraform-aws-modules ~> 21.15)
 │   ├── karpenter/                  # Karpenter controller (Helm)
@@ -157,7 +170,7 @@ platform-design/
 │   └── ...
 │
 ├── catalog/                        # Terragrunt catalog (reusable units & stacks)
-│   ├── units/                      # 22 units (one per TF module)
+│   ├── units/                      # 158 units
 │   └── stacks/
 │       ├── platform/               # Full platform stack
 │       └── connectivity/           # Network connectivity stack
@@ -204,6 +217,8 @@ platform-design/
 │
 ├── helm/app/                       # Generic application Helm chart
 │
+├── ai-sre/                         # Python — Agentic SRE (agents, guardrails, MCP servers, memory, runbooks)
+├── platform-contracts/             # Machine-readable JSON Schema (Draft 2020-12) product & delivery contracts
 ├── dns-monitor/                    # Go — DNS health monitoring daemon
 ├── failover-controller/            # Go — Failover orchestration with state machine
 ├── dns-sync/                       # DNS zone synchronization
@@ -231,8 +246,9 @@ platform-design/
 ├── tests/                          # Python E2E + integration tests
 ├── tools/dns-admin/                # DNS administration utility
 │
-├── .github/workflows/              # CI pipelines (9 workflows)
-├── docs/                           # Architecture documentation
+├── .github/workflows/              # CI/CD, security, drift & policy pipelines (35 workflows)
+├── docs/                           # Architecture docs, 57 ADRs (docs/adrs/), and diagrams (docs/diagrams/)
+├── DEPLOYMENTS.md                  # Environment deployment inventory
 └── CHANGELOG.md
 ```
 
@@ -252,26 +268,22 @@ platform-design/
 | **Languages** | Go (controllers, edge binary), Python (training, tests), HCL (infrastructure), Bash (scripts), Rust (hot-path scoring components where applicable) |
 | **Data** | Kafka (ingestion + back-channel), QuestDB (tick hot store), Apache Iceberg on MinIO (cold archive), DuckDB / Trino (batch template mining), PostgreSQL / RDS (state, registry, labels), Redis (edge feature cache), Qdrant (vector similarity) |
 | **ML / Inference** | Qwen 2.5 3B base, LoRA adapters, vLLM (multi-LoRA serving), NVIDIA TensorRT-LLM (edge), Triton Inference Server (XGBoost/LightGBM via FIL), LiteLLM (gateway), Argilla (label / feedback UI), Airflow (training DAGs) |
-| **CI/CD** | GitHub Actions (9 workflows), Checkov, Gitleaks, ShellCheck, kubeconform, Cosign for artefact signing |
+| **CI/CD** | GitHub Actions (35 workflows), Terratest, Conftest/OPA, Checkov, tfsec, Infracost, Zizmor, Gitleaks, ShellCheck, kubeconform, Cosign |
 | **DNS** | Cloudflare, Route53, custom failover controllers |
 
 ---
 
 ## CI/CD Pipelines
 
-All pipelines run on push to `main` and on pull requests. Each also triggers when its own workflow file changes.
+The repository runs **35 GitHub Actions workflows** covering IaC validation, policy-as-code, cost estimation, drift detection, supply-chain security, ML pipelines, and reusable delivery workflows. See [docs/ci-cd/README.md](docs/ci-cd/README.md) and the [CI/CD Pipeline Diagram](docs/diagrams/cicd-pipeline-diagram.png) for the full design.
 
-| Workflow | What it validates |
-|---------|------------------|
-| **Terraform Validate** | `terraform fmt -check` + `terraform validate` for all 22 modules (matrix) |
-| **Terragrunt Validate** | `terragrunt hclfmt --check` + HCL brace-balance syntax check |
-| **Helm Chart Validation** | `helm template` + kubeconform against K8s 1.32 schemas |
-| **K8s Manifest Validation** | kubeconform for k8s/, kubernetes/, network-policies/, argocd/ |
-| **YAML Lint** | yamllint across all YAML (Helm templates excluded) |
-| **Well-Architected Compliance** | Checkov security scan on Terraform modules |
-| **Secret Scan** | Gitleaks secret detection with full history |
-| **ShellCheck** | Shell script linting (severity: error) |
-| **Go CI** | `go build` + `go test` for dns-monitor, failover-controller, hello-world |
+| Category | Key Workflows / Checks |
+|----------|------------------------|
+| **Terraform & Terragrunt** | `terraform-validate`, `terragrunt-validate`, `terragrunt-plan`, `terragrunt-apply`, `terratest`, `drift-detection`, `infracost` |
+| **Kubernetes & Helm** | `helm-validate`, `k8s-validate` (kubeconform), `yaml-lint` |
+| **Policy & Security Gates** | `conftest-opa`, `well-architected` (Checkov), `terraform-compliance`, `tfsec`, `policy-access-check`, `secret-scan` (Gitleaks), `zizmor` |
+| **Contracts & ML Pipelines** | `platform-contracts-validate`, `version-manifest-validate`, `ml-pipeline`, `ml-pipeline-aws`, `ml-pipeline-baremetal`, `ml-monitoring-baremetal-validate` |
+| **Code & Reusable Delivery** | `go-ci` (`dns-monitor`, `failover-controller`), `shellcheck`, `container-build`, reusable SAST/dep-scan/ArgoCD deploy workflows |
 
 ---
 
@@ -372,7 +384,12 @@ kubectl get nodes
 
 | Document | Description |
 |----------|------------|
-| [**Roadmap (PLAN.md)**](PLAN.md) | **Phased build plan for the transaction analytics layer** |
+| [**Architecture Decision Records (57 ADRs)**](docs/adrs/README.md) | **Full ADR index: OU split, Cilium, Pod Identity, Kyverno/Cosign, OTel SLO-gating, CI/CD supply chain** |
+| [**Platform Contracts**](platform-contracts/README.md) | **Machine-readable schemas and SHA-256 indexed bundles for humans and agents** |
+| [**CI/CD Architecture**](docs/ci-cd/README.md) | **Reusable workflows, supply-chain hardening, and deployment gates** |
+| [**Architecture Diagrams**](docs/diagrams/overall.md) | **Overall topology, per-account diagrams, CI/CD, and AI-SRE architecture** |
+| [**Deployment Inventory (DEPLOYMENTS.md)**](DEPLOYMENTS.md) | **Active environment and cluster deployment inventory** |
+| [**Roadmap (PLAN.md)**](PLAN.md) · [ROADMAP.md](ROADMAP.md) | **Phased build plan and modernization roadmap** |
 | [**Transaction analytics docs**](docs/transaction-analytics/) | **Architecture, data plane, ML, training, edge, UK DCs, compliance** |
 | [Domains](docs/transaction-analytics/00-domains.md) | HFT, Solana, insurance exchange, RTB — data contracts and SLAs |
 | [Three-tier architecture](docs/transaction-analytics/01-architecture.md) | Edge / UK bare-metal / AWS control plane |
@@ -408,6 +425,9 @@ kubectl get nodes
 
 ---
 
-## License
+## Author
 
-See [LICENSE](LICENSE) for details.
+Maintained by **Igor Gerasimov** — Principal Platform Engineer / Engineering Manager (Kraków, Poland · Remote EU/US).
+
+- GitHub: [github.com/100rd](https://github.com/100rd)
+- LinkedIn: [linkedin.com/in/gigor123](https://www.linkedin.com/in/gigor123/)
